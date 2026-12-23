@@ -56,13 +56,21 @@ ADDRESS = re.compile(
 NON_NAME_WORDS = {
     "cv", "resume", "résumé", "lebenslauf", "curriculum", "vitae", "final", "updated",
     "new", "english", "german", "deutsch", "en", "de", "v1", "v2", "copy", "draft",
+    "application", "bewerbung", "profile", "summary", "experience", "education", "skills",
+    "data", "software", "machine", "learning", "python", "java", "sql", "cloud", "engineer", "developer",
+    "entwickler", "analyst", "scientist", "architect", "manager", "consultant", "student", "werkstudent",
+    "intern", "internship", "praktikum", "senior", "junior",
 }
+ACADEMIC_TITLE = re.compile(r"^(?:(?:Prof|Dr)\.?\s+)+")
+HEADER_LINES = 3  # the name is looked for in the first lines, e.g. below "Curriculum Vitae"
 
 
-def guess_name_parts(text: str, filename: str | None = None) -> set[str]:
+def guess_name_parts(text: str, filename: str | None = None, job_words: frozenset[str] = frozenset()) -> set[str]:
     """
-    Guesses the candidate's name from a "Name:" label, the first line of the CV
+    Guesses the candidate's name from a "Name:" label, the first lines of the CV
     and the filename. Returns the individual name parts in lowercase.
+    `job_words` (lowercase) are never treated as a name: a file called
+    jane_doe_python.pdf must not remove "Python" from the CV.
     """
     candidates: list[str] = []
 
@@ -70,34 +78,35 @@ def guess_name_parts(text: str, filename: str | None = None) -> set[str]:
     if label:
         candidates.append(label.group(1))
 
-    for line in text.splitlines():
-        line = TITLE.sub("", line).strip()
-        if not line:
-            continue
+    for line in [line for line in text.splitlines() if line.strip()][:HEADER_LINES]:
+        line = ACADEMIC_TITLE.sub("", TITLE.sub("", line).strip())
+        line = re.split(r"\s*[,|•·]", line)[0]  # "Jane Doe, M.Sc." or "Jane Doe | Data Engineer"
         words = line.split()
+        lowered = {w.lower() for w in words}
+        if lowered & NON_NAME_WORDS or lowered <= job_words:
+            continue  # a heading or job title above the name
         if (
             2 <= len(words) <= 4
             and len(line) <= 40
-            and all(re.fullmatch(r"[A-ZÄÖÜ][\w'\-]+", w) for w in words)
-            and not {w.lower() for w in words} & NON_NAME_WORDS
+            and all(re.fullmatch(r"[A-ZÄÖÜ][\w'’\-]+", w) for w in words)
         ):
             candidates.append(line)
         break
 
+    # Two-letter names such as "Li" count in the CV itself; in a filename they are more likely "IT" or "UX"
+    sources = [(candidate, 2) for candidate in candidates]
     if filename:
-        stem = Path(filename).stem
-        candidates.append(" ".join(re.split(r"[_\-.\s]+", stem)))
+        sources.append((Path(filename).stem, 3))
 
     parts: set[str] = set()
-    for candidate in candidates:
-        for word in re.split(r"[\s_\-.]+", candidate):
-            word = word.strip().lower()
-            if len(word) >= 3 and word.isalpha() and word not in NON_NAME_WORDS:
+    for source, min_length in sources:
+        for word in re.split(r"[\s_\-.]+", source.lower()):
+            if len(word) >= min_length and re.fullmatch(r"[^\W\d]+(?:['’][^\W\d]+)?", word):
                 parts.add(word)
-    return parts
+    return parts - NON_NAME_WORDS - job_words
 
 
-def anonymize(text: str, filename: str | None = None) -> AnonymizationResult:
+def anonymize(text: str, filename: str | None = None, job_words: frozenset[str] = frozenset()) -> AnonymizationResult:
     """
     Replaces personal data in the CV text with placeholders such as [EMAIL].
     Returns the redacted text and how many items of each kind were removed.
@@ -111,7 +120,7 @@ def anonymize(text: str, filename: str | None = None) -> AnonymizationResult:
         return new_value
 
     # Name parts are guessed before anything is replaced
-    name_parts = guess_name_parts(text, filename)
+    name_parts = guess_name_parts(text, filename, job_words)
 
     text = apply(EMAIL, "[EMAIL]", "email", text)
     text = apply(URL, "[URL]", "url", text)
@@ -123,10 +132,10 @@ def anonymize(text: str, filename: str | None = None) -> AnonymizationResult:
     text = apply(TITLE, "", "title", text)
 
     if name_parts:
-        name_pattern = re.compile(
-            r"\b(?:" + "|".join(re.escape(p) for p in sorted(name_parts, key=len, reverse=True)) + r")\b",
-            re.IGNORECASE,
-        )
+        # Short names are matched with a capital letter only: "Do" is a name, "do" is not
+        alternatives = [re.escape(p) if len(p) > 2 else f"(?-i:{p.title()}|{p.upper()})"
+                        for p in sorted(name_parts, key=len, reverse=True)]
+        name_pattern = re.compile(r"\b(?:" + "|".join(alternatives) + r")\b", re.IGNORECASE)
         text = apply(name_pattern, "[CANDIDATE]", "name", text)
 
     return AnonymizationResult(text=text, redactions=redactions)

@@ -1,5 +1,4 @@
 from pypdf import PdfReader
-from pypdf.errors import PdfReadError
 import io
 import re
 
@@ -26,7 +25,8 @@ def extract_text_from_pdf(file_bytes: bytes) -> str:
         text = "\n".join(page.extract_text() or "" for page in reader.pages)
     except CVParseError:
         raise
-    except (PdfReadError, ValueError, KeyError, TypeError) as e:
+    except Exception as e:
+        # pypdf fails in many ways on damaged or encrypted files; one bad upload must not stop the whole run
         raise CVParseError(f"PDF could not be read: {e}") from e
 
     return clean_text(text)

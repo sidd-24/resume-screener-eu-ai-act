@@ -38,7 +38,7 @@ An AI-assisted CV screening API built for how hiring is regulated in the EU. Upl
 | PDF Parsing | pypdf |
 | Validation | Pydantic v2 |
 | UI | Streamlit |
-| Testing / CI | pytest (53 tests, LLM faked) + GitHub Actions |
+| Testing / CI | pytest (70 tests, LLM faked) + GitHub Actions |
 
 ## Demo
 
@@ -124,7 +124,7 @@ curl -X POST http://localhost:8000/screen \
       "candidate_id": "Candidate 2",
       "filename": "candidate2.pdf",
       "score": 85,
-      "match_level": "partial_match",
+      "match_level": "strong_match",
       "must_haves_met": 2,
       "must_haves_total": 2,
       "assessments": [
@@ -159,7 +159,9 @@ The tests use a fake LLM, so no API key is needed. They check, among other thing
 ## Limitations
 
 - Anonymisation is rule-based (regex and heuristics). It catches the common CV formats but will miss some names and addresses. Production use would add a NER model (e.g. Microsoft Presidio) and a DPIA.
+- Words from the job title and requirements are never treated as a name. Otherwise a file called `jane_doe_python.pdf` would remove "Python" from the CV. The downside: if the job asks for Julia, a candidate called Julia is not fully anonymised.
 - Injection detection is pattern-based and only sees extracted text. It cannot detect styling tricks such as white-on-white text as such, though their content is still checked.
+- The quote check proves that a quote is in the CV. It does not prove that the quote supports the requirement, so the recruiter sees both.
 - Scanned CVs are flagged, not OCR'd.
 - `/audit` has no authentication. Add auth and a retention policy before any real deployment.
 - This is a portfolio project, not legal advice or a certified HR system.

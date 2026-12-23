@@ -36,7 +36,7 @@ MANUAL_REVIEW_FLAGS = {
 
 
 def _normalize(text: str) -> str:
-    text = text.lower().replace("…", " ").replace("...", " ")
+    text = text.lower()
     text = re.sub(r"[\"'`“”‘’]", "", text)
     return re.sub(r"\s+", " ", text).strip()
 
@@ -44,18 +44,23 @@ def _normalize(text: str) -> str:
 def evidence_in_cv(evidence: str, cv_text: str) -> bool:
     """
     True if the quoted evidence appears in the CV, allowing for small
-    differences in whitespace, quotes and punctuation.
+    differences in whitespace, quotes and punctuation. Every part of a
+    shortened quote ("Python ... REST APIs") has to appear.
     """
-    quote = _normalize(evidence)
-    if len(quote) < MIN_EVIDENCE_CHARS:
-        return False
     source = _normalize(cv_text)
+    parts = [part for part in (_normalize(p) for p in re.split(r"…|\.{3,}", evidence)) if part]
+    return sum(map(len, parts)) >= MIN_EVIDENCE_CHARS and all(_part_in_cv(part, source) for part in parts)
+
+
+def _part_in_cv(quote: str, source: str) -> bool:
     if quote in source:
         return True
     match = SequenceMatcher(None, source, quote, autojunk=False).find_longest_match(
         0, len(source), 0, len(quote)
     )
-    return match.size / len(quote) >= FUZZY_MATCH_RATIO
+    # A changed number ("10 years" for "1 years") is not a small difference
+    different = quote[:match.b] + quote[match.b + match.size:]
+    return match.size / len(quote) >= FUZZY_MATCH_RATIO and not re.search(r"\d", different)
 
 
 def _downgrade(status: MatchStatus) -> MatchStatus:
@@ -73,13 +78,16 @@ def build_assessments(
     Returns the assessments and whether any claim had to be downgraded.
     """
     by_name = {_normalize(a.requirement): a for a in llm_assessments}
+    names = {_normalize(r.name) for r in requirements}
     downgraded = False
     results = []
 
     for i, requirement in enumerate(requirements):
         answer = by_name.get(_normalize(requirement.name))
-        if answer is None and i < len(llm_assessments) and len(llm_assessments) == len(requirements):
-            answer = llm_assessments[i]
+        if answer is None and len(llm_assessments) == len(requirements):
+            # Reworded requirement: use the answer at the same position, unless it belongs to another one
+            if _normalize(llm_assessments[i].requirement) not in names:
+                answer = llm_assessments[i]
 
         if answer is None:
             results.append(RequirementAssessment(

@@ -119,7 +119,8 @@ async def _screen_one(
     if detect_prompt_injection(text):
         flags.append("possible_prompt_injection")
 
-    anonymized = anonymize(text, filename)
+    job_text = " ".join([job_title, *(r.name for r in requirements)])
+    anonymized = anonymize(text, filename, frozenset(re.findall(r"\w+", job_text.lower())))
     cv_text = anonymized.text
     if len(cv_text) > settings.max_cv_chars:
         cv_text = cv_text[: settings.max_cv_chars]

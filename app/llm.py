@@ -90,8 +90,11 @@ class GroqLLMClient:
 
     async def _call(self, chain, inputs: dict):
         try:
-            return await chain.ainvoke(inputs)
+            answer = await chain.ainvoke(inputs)
         except groq.AuthenticationError as e:
             raise LLMAuthError("The Groq API key was rejected.") from e
         except groq.RateLimitError as e:
             raise LLMRateLimitError("Groq rate limit reached. Try again shortly or screen fewer CVs.") from e
+        if answer is None:  # the model replied with text instead of the structured answer
+            raise ValueError("The LLM returned no structured answer.")
+        return answer
